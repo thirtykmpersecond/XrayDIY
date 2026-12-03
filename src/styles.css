@@ -72,6 +72,8 @@ button {
   transition: background 0.15s, border-color 0.15s;
 }
 button:hover { background: #262b3d; border-color: #4a5270; }
+button:disabled { opacity: 0.38; cursor: not-allowed; }
+button:disabled:hover { background: var(--bg-card); border-color: var(--border-light); }
 button.primary {
   background: var(--accent-dim);
   border-color: var(--accent);

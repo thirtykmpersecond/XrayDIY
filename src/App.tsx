@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -26,7 +26,24 @@ export default function App() {
   const {
     nodes, edges,
     onNodesChange, onEdgesChange, onConnect, addNode, clearAll,
+    undo, redo, pushHistory,
   } = useStore();
+
+  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y；输入框内保留原生文本撤销
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      if (key === 'y' || (key === 'z' && e.shiftKey)) redo();
+      else undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const { screenToFlowPosition } = useReactFlow();
 
@@ -114,6 +131,7 @@ export default function App() {
             onDrop={onDrop}
             onDragOver={onDragOver}
             defaultEdgeOptions={defaultEdgeOptions}
+            onNodeDragStart={() => pushHistory()}
             onSelectionChange={({ nodes: sn, edges: se }) => {
               setSelectedNodeId(sn[0]?.id);
               setSelectedEdgeId(se[0]?.id);
