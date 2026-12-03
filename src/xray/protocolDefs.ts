@@ -51,7 +51,7 @@ export const PROTOCOL_DEFS: ProtocolDef[] = [
     kind: 'inbound',
     label: 'Dokodemo (端口转发)',
     color: '#8b5cf6',
-    defaultPort: 6611,
+    defaultPort: 10000,
     stream: false,
     fields: [
       { key: 'address', label: '目标地址 address', type: 'text', placeholder: '127.0.0.1' },
