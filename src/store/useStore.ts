@@ -7,24 +7,39 @@ import {
   type EdgeChange,
   type NodeChange,
 } from '@xyflow/react';
-import type { Globals, RuleCondition, RuleEdge, XNode, XNodeData } from '../types';
+import type {
+  DocRole,
+  Globals,
+  RuleCondition,
+  RuleEdge,
+  XDocument,
+  XNode,
+  XNodeData,
+} from '../types';
 import { DEFAULT_GLOBALS } from '../xray/importer';
 import { defaultStream, defOf, uuid } from '../xray/protocolDefs';
 
 interface Snapshot {
-  nodes: XNode[];
-  edges: RuleEdge[];
-  globals: Globals;
+  documents: XDocument[];
 }
 
 const HISTORY_LIMIT = 100;
 
 interface BuilderState {
-  nodes: XNode[];
-  edges: RuleEdge[];
-  globals: Globals;
+  documents: XDocument[];
+  /** null = 显示全部文档 */
+  activeDocId: string | null;
   past: Snapshot[];
   future: Snapshot[];
+
+  // 文档管理
+  addDocument: (doc: Omit<XDocument, 'id'> & { id?: string }, activate?: boolean) => string;
+  removeDocument: (id: string) => void;
+  renameDocument: (id: string, name: string) => void;
+  setDocRole: (id: string, role: DocRole) => void;
+  setActiveDoc: (id: string | null) => void;
+
+  // 图操作（自动路由到节点所属文档）
   onNodesChange: (changes: NodeChange<XNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<RuleEdge>[]) => void;
   onConnect: (conn: Connection) => void;
@@ -32,12 +47,10 @@ interface BuilderState {
   updateNode: (id: string, patch: Partial<XNodeData>) => void;
   removeNode: (id: string) => void;
   updateEdgeData: (id: string, patch: Partial<RuleCondition>) => void;
-  setGlobals: (patch: Partial<Globals>) => void;
-  loadGraph: (nodes: XNode[], edges: RuleEdge[], globals: Globals) => void;
+  setGlobals: (patch: Partial<Globals>, docId?: string) => void;
   clearAll: () => void;
   undo: () => void;
   redo: () => void;
-  /** 手动开启一个历史节点（用于节点拖拽开始时） */
   pushHistory: () => void;
 }
 
@@ -57,17 +70,14 @@ function nextTag(protocol: string, kind: 'inbound' | 'outbound', nodes: XNode[])
 }
 
 export const useStore = create<BuilderState>((set, get) => {
-  // 同一事件循环内的多次 commit 合并为一条历史（如删除节点时 RF 同时触发节点和连线变更）
-  let pendingSnap: Snapshot | null = null;
+  // 同一事件循环内的多次 commit 合并为一条历史
+  let pending = false;
   const commit = () => {
-    if (pendingSnap) return;
-    const { nodes, edges, globals } = get();
-    // 状态均为不可变更新，保存顶层引用即可，无需深拷贝
-    pendingSnap = { nodes, edges, globals };
+    if (pending) return;
+    pending = true;
+    const snap: Snapshot = { documents: get().documents };
     queueMicrotask(() => {
-      const snap = pendingSnap;
-      pendingSnap = null;
-      if (!snap) return;
+      pending = false;
       set((s) => ({
         past: [...s.past, snap].slice(-HISTORY_LIMIT),
         future: [],
@@ -75,10 +85,19 @@ export const useStore = create<BuilderState>((set, get) => {
     });
   };
 
+  const findDocIndexByNode = (nodeId: string) =>
+    get().documents.findIndex((d) => d.nodes.some((n) => n.id === nodeId));
+  const findDocIndexByEdge = (edgeId: string) =>
+    get().documents.findIndex((d) => d.edges.some((e) => e.id === edgeId));
+
+  const mutateDoc = (docId: string, fn: (d: XDocument) => XDocument) =>
+    set((s) => ({
+      documents: s.documents.map((d) => (d.id === docId ? fn(d) : d)),
+    }));
+
   return {
-    nodes: [],
-    edges: [],
-    globals: { ...DEFAULT_GLOBALS },
+    documents: [],
+    activeDocId: null,
     past: [],
     future: [],
 
@@ -89,9 +108,11 @@ export const useStore = create<BuilderState>((set, get) => {
         if (!s.past.length) return s;
         const prev = s.past[s.past.length - 1];
         return {
-          ...prev,
+          documents: prev.documents,
+          activeDocId:
+            s.activeDocId && prev.documents.some((d) => d.id === s.activeDocId) ? s.activeDocId : null,
           past: s.past.slice(0, -1),
-          future: [{ nodes: s.nodes, edges: s.edges, globals: s.globals }, ...s.future].slice(0, HISTORY_LIMIT),
+          future: [{ documents: s.documents }, ...s.future].slice(0, HISTORY_LIMIT),
         };
       }),
 
@@ -100,87 +121,177 @@ export const useStore = create<BuilderState>((set, get) => {
         if (!s.future.length) return s;
         const next = s.future[0];
         return {
-          ...next,
+          documents: next.documents,
+          activeDocId:
+            s.activeDocId && next.documents.some((d) => d.id === s.activeDocId) ? s.activeDocId : null,
           future: s.future.slice(1),
-          past: [...s.past, { nodes: s.nodes, edges: s.edges, globals: s.globals }].slice(-HISTORY_LIMIT),
+          past: [...s.past, { documents: s.documents }].slice(-HISTORY_LIMIT),
         };
       }),
 
+    addDocument: (doc, activate = true) => {
+      const id = doc.id ?? uuid();
+      const full: XDocument = { ...(doc as XDocument), id };
+      // 给节点/连线补上所属文档 id
+      full.nodes = full.nodes.map((n) => ({ ...n, data: { ...n.data, docId: id } }));
+      full.edges = full.edges.map((e) => ({ ...e, docId: id } as RuleEdge));
+      commit();
+      set((s) => ({
+        documents: [...s.documents, full],
+        activeDocId: activate ? id : s.activeDocId,
+      }));
+      return id;
+    },
+
+    removeDocument: (id) => {
+      commit();
+      set((s) => ({
+        documents: s.documents.filter((d) => d.id !== id),
+        activeDocId: s.activeDocId === id ? null : s.activeDocId,
+      }));
+    },
+
+    renameDocument: (id, name) => {
+      commit();
+      mutateDoc(id, (d) => ({ ...d, name }));
+    },
+
+    setDocRole: (id, role) => {
+      commit();
+      mutateDoc(id, (d) => ({ ...d, role }));
+    },
+
+    setActiveDoc: (id) => set({ activeDocId: id }),
+
     onNodesChange: (changes) => {
-      // 仅结构性删除进历史；位置/尺寸/选中态等高频变化不进
       if (changes.some((c) => c.type === 'remove')) commit();
-      set({ nodes: applyNodeChanges(changes, get().nodes) });
+      const byDoc = new Map<string, NodeChange<XNode>[]>();
+      for (const c of changes) {
+        if (!('id' in c)) continue; // add 类型变更携带 item 而非 id
+        const idx = findDocIndexByNode(c.id);
+        if (idx < 0) continue;
+        const docId = get().documents[idx].id;
+        byDoc.set(docId, [...(byDoc.get(docId) ?? []), c]);
+      }
+      set((s) => ({
+        documents: s.documents.map((d) =>
+          byDoc.has(d.id) ? { ...d, nodes: applyNodeChanges(byDoc.get(d.id)!, d.nodes) } : d,
+        ),
+      }));
     },
 
     onEdgesChange: (changes) => {
       if (changes.some((c) => c.type === 'remove')) commit();
-      set({ edges: applyEdgeChanges(changes, get().edges) });
+      const byDoc = new Map<string, EdgeChange<RuleEdge>[]>();
+      for (const c of changes) {
+        if (!('id' in c)) continue;
+        const idx = findDocIndexByEdge(c.id);
+        if (idx < 0) continue;
+        const docId = get().documents[idx].id;
+        byDoc.set(docId, [...(byDoc.get(docId) ?? []), c]);
+      }
+      set((s) => ({
+        documents: s.documents.map((d) =>
+          byDoc.has(d.id) ? { ...d, edges: applyEdgeChanges(byDoc.get(d.id)!, d.edges) } : d,
+        ),
+      }));
     },
 
     onConnect: (conn) => {
+      const srcIdx = findDocIndexByNode(conn.source);
+      const dstIdx = findDocIndexByNode(conn.target);
+      if (srcIdx < 0 || srcIdx !== dstIdx) return; // 不允许跨文档连线
+      const doc = get().documents[srcIdx];
       commit();
       const edge: RuleEdge = {
         ...conn,
         id: `edge-${uuid()}`,
         type: 'rule',
         data: {},
-      };
-      set({ edges: addEdge(edge, get().edges) });
+        docId: doc.id,
+      } as RuleEdge;
+      mutateDoc(doc.id, (d) => ({ ...d, edges: addEdge(edge, d.edges) }));
     },
 
     addNode: (kind, protocol, position) => {
       const def = defOf(protocol, kind);
       if (!def) return;
+      // 没有文档时自动创建一份
+      let docId = get().activeDocId ?? get().documents[0]?.id;
+      if (!docId) {
+        docId = uuid();
+        const fresh: XDocument = {
+          id: docId,
+          name: '未命名配置',
+          role: 'mixed',
+          nodes: [],
+          edges: [],
+          globals: { ...DEFAULT_GLOBALS },
+        };
+        set((s) => ({ documents: [...s.documents, fresh], activeDocId: docId! }));
+      }
       commit();
+      const doc = get().documents.find((d) => d.id === docId)!;
       const data: XNodeData = {
         kind,
         protocol,
-        tag: nextTag(protocol, kind, get().nodes),
+        tag: nextTag(protocol, kind, doc.nodes),
         port: kind === 'inbound' ? def.defaultPort : undefined,
         listen: kind === 'inbound' ? '127.0.0.1' : undefined,
         settings: def.makeDefaults(),
         stream: def.stream ? defaultStream() : undefined,
+        docId: doc.id,
       };
       const node: XNode = { id: uuid(), type: 'xnode', position, data };
-      set({ nodes: [...get().nodes, node] });
+      mutateDoc(doc.id, (d) => ({ ...d, nodes: [...d.nodes, node] }));
     },
 
     updateNode: (id, patch) => {
+      const idx = findDocIndexByNode(id);
+      if (idx < 0) return;
+      const doc = get().documents[idx];
       commit();
-      set({
-        nodes: get().nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
-      });
+      mutateDoc(doc.id, (d) => ({
+        ...d,
+        nodes: d.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
+      }));
     },
 
     removeNode: (id) => {
+      const idx = findDocIndexByNode(id);
+      if (idx < 0) return;
+      const doc = get().documents[idx];
       commit();
-      set({
-        nodes: get().nodes.filter((n) => n.id !== id),
-        edges: get().edges.filter((e) => e.source !== id && e.target !== id),
-      });
+      mutateDoc(doc.id, (d) => ({
+        ...d,
+        nodes: d.nodes.filter((n) => n.id !== id),
+        edges: d.edges.filter((e) => e.source !== id && e.target !== id),
+      }));
     },
 
     updateEdgeData: (id, patch) => {
+      const idx = findDocIndexByEdge(id);
+      if (idx < 0) return;
+      const doc = get().documents[idx];
       commit();
-      set({
-        edges: get().edges.map((e) =>
+      mutateDoc(doc.id, (d) => ({
+        ...d,
+        edges: d.edges.map((e) =>
           e.id === id ? { ...e, data: { ...(e.data ?? {}), ...patch } } : e,
         ),
-      });
+      }));
     },
 
-    setGlobals: (patch) => {
+    setGlobals: (patch, docId) => {
+      const target = docId ?? get().activeDocId ?? get().documents[0]?.id;
+      if (!target) return;
       commit();
-      set({ globals: { ...get().globals, ...patch } });
+      mutateDoc(target, (d) => ({ ...d, globals: { ...d.globals, ...patch } }));
     },
-
-    loadGraph: (nodes, edges, globals) =>
-      // 载入新文档：重置历史，不占用撤销栈
-      set({ nodes, edges, globals, past: [], future: [] }),
 
     clearAll: () => {
       commit();
-      set({ nodes: [], edges: [], globals: { ...DEFAULT_GLOBALS } });
+      set({ documents: [], activeDocId: null });
     },
   };
 });

@@ -38,7 +38,10 @@ const raw = input
     };
 
 const result = importConfig(raw);
-useStore.setState({ nodes: result.nodes, edges: result.edges, globals: result.globals });
+useStore.getState().addDocument(
+  { name: 'smoke-test', role: 'mixed', nodes: result.nodes, edges: result.edges, globals: result.globals },
+  false,
+);
 
 // 1) 节点检查器：对每种协议节点各渲染一次
 for (const node of result.nodes) {
@@ -54,9 +57,15 @@ if (result.edges[0]) {
   console.log(`✓ 连线检查器: ${result.edges.length} 条规则中的第一条`);
 }
 
-// 3) 全局检查器
-const html = renderToString(createElement(Inspector, {}));
-if (!html.includes('全局设置')) throw new Error('全局检查器渲染异常');
-console.log('✓ 全局检查器');
+// 3) 无选中态渲染不抛错（React 19 SSR 下 useSyncExternalStore 读初始快照，
+//    数据正确性由 history-test 在 getState 层覆盖）
+renderToString(createElement(Inspector, {}));
+console.log('✓ 无选中态检查器渲染不抛错');
+
+// 4) store 层断言全局数据确实写入
+const state = useStore.getState();
+if (state.documents.length !== 1) throw new Error('文档未写入 store');
+if (state.documents[0].globals.loglevel !== 'warning') throw new Error('globals 导入异常');
+console.log('✓ store 文档与 globals 数据正确');
 
 console.log('\nInspector 全部渲染通过，无无限重渲染 ✓');

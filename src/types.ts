@@ -2,6 +2,18 @@ import type { Edge, Node } from '@xyflow/react';
 
 export type NodeKind = 'inbound' | 'outbound';
 
+export type DocRole = 'server' | 'client' | 'mixed';
+
+/** 工作区中的一份独立 Xray 配置文件 */
+export interface XDocument {
+  id: string;
+  name: string;
+  role: DocRole;
+  nodes: XNode[];
+  edges: RuleEdge[];
+  globals: Globals;
+}
+
 export type FieldType = 'text' | 'number' | 'bool' | 'select' | 'textlist' | 'json';
 
 export interface FieldDef {
@@ -73,6 +85,8 @@ export interface XNodeData extends Record<string, unknown> {
    */
   external?: boolean;
   externalNote?: string;
+  /** 所属文档 id（加入工作区时由 store 补全） */
+  docId?: string;
 }
 
 export type XNode = Node<XNodeData, 'xnode'>;
@@ -87,7 +101,7 @@ export interface RuleCondition extends Record<string, unknown> {
   rawJson?: string;
 }
 
-export type RuleEdge = Edge<RuleCondition, 'rule'>;
+export type RuleEdge = Edge<RuleCondition, 'rule'> & { docId?: string };
 
 export interface Globals {
   loglevel: 'debug' | 'info' | 'warning' | 'error' | 'none';

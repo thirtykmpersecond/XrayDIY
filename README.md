@@ -23,6 +23,8 @@
 - **可视化路由**：入站 → 出站 的每条连线就是一条 `routing.rules` 规则，
   可在连线上编辑 domain / ip / port / network / 嗅探协议 / 原始 JSON 扩展
 - **传输层编辑**：tcp / ws / grpc × none / tls / reality（服务端、客户端字段分别适配）
+- **多文档工作区**：同时加载 server / client 多份配置，全部视图中跨文件解析反向代理标签，拓扑完整可见
+- **配对生成**：服务端入站 ⇄ 客户端出站双向生成；Reality 公钥由私钥在浏览器本地推导（与 `xray x25519` 一致）
 - **双向转换**：导入现有 `config.json` 自动还原为节点图（含 VLESS-Reality、dokodemo、反向代理 reverse 场景；
   跨配置文件的 reverse 标签以虚线「外部引用节点」呈现，不污染 outbounds）
 - **撤销 / 重做**：工具栏按钮或 `Ctrl+Z` / `Ctrl+Shift+Z`（`Ctrl+Y`），删除节点、连线、属性修改均可回退；节点默认编号在删除后自动复用最小可用序号
@@ -82,7 +84,8 @@ src/
 ├── xray/
 │   ├── protocolDefs.ts      # 各协议的字段定义与默认值（对照官方文档）
 │   ├── generator.ts         # 图 → Xray config.json + 校验
-│   └── importer.ts          # config.json → 图
+│   ├── importer.ts          # config.json → 图（含角色识别、外部引用节点）
+│   └── pairgen.ts           # server ⇄ client 配对生成、x25519 公钥推导
 ├── store/useStore.ts        # zustand 全局状态
 ├── components/              # 画布节点 / 协议面板 / 检查器 / 弹窗 / 错误边界
 └── examples.ts              # 内置客户端、服务端示例（全部为占位数据）
@@ -90,5 +93,5 @@ src/
 
 ## 技术栈
 
-React 19 + TypeScript + Vite 6 + @xyflow/react (React Flow) + zustand，
+React 19 + TypeScript + Vite 6 + @xyflow/react (React Flow) + zustand + @noble/curves，
 容器运行时为 Node 22，无任何后端服务依赖。

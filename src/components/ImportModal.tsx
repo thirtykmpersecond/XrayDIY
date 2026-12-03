@@ -1,86 +1,110 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { importConfig } from '../xray/importer';
+import { detectRole, importConfig } from '../xray/importer';
 import { CLIENT_EXAMPLE, SERVER_EXAMPLE } from '../examples';
 
+interface LoadedDoc {
+  name: string;
+  nodes: number;
+  edges: number;
+  warnings: string[];
+}
+
 export default function ImportModal({ onClose, onToast }: { onClose: () => void; onToast: (m: string) => void }) {
-  const loadGraph = useStore((s) => s.loadGraph);
+  const addDocument = useStore((s) => s.addDocument);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
-  const [warnings, setWarnings] = useState<string[]>([]);
+  const [lastWarnings, setLastWarnings] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState<LoadedDoc[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const doImport = (rawText: string) => {
+  const doImport = (rawText: string, name: string) => {
     setError('');
-    setWarnings([]);
     try {
       const parsed = JSON.parse(rawText);
       const result = importConfig(parsed);
-      loadGraph(result.nodes, result.edges, result.globals);
-      setWarnings(result.warnings);
-      if (result.warnings.length === 0) {
-        onToast(`导入成功：${result.nodes.length} 个节点，${result.edges.length} 条路由`);
-        onClose();
-      }
+      const role = detectRole(parsed);
+      addDocument({ name, role, nodes: result.nodes, edges: result.edges, globals: result.globals });
+      setLastWarnings(result.warnings);
+      setLoaded((l) => [
+        ...l,
+        { name, nodes: result.nodes.length, edges: result.edges.length, warnings: result.warnings },
+      ]);
+      onToast(`已加入工作区：${name}（${result.nodes.length} 节点 / ${result.edges.length} 路由）`);
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const onFile = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const t = String(reader.result ?? '');
-      setText(t);
-      doImport(t);
-    };
-    reader.readAsText(file);
-  };
-
-  const loadExample = (ex: unknown) => {
-    const t = JSON.stringify(ex, null, 2);
-    setText(t);
-    doImport(t);
+  const onFiles = (files: FileList) => {
+    Array.from(files).forEach((file, i) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const t = String(reader.result ?? '');
+        setText(t);
+        doImport(t, file.name.replace(/\.json$/i, ''));
+      };
+      reader.readAsText(file);
+      void i;
+    });
   };
 
   return (
     <div className="modal-mask" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <header>
-          导入现有 Xray 配置
+          导入 Xray 配置（可连续添加 server / client 多份文件）
           <span className="spacer" />
           <button className="ghost" onClick={onClose}>关闭</button>
         </header>
         <div className="body">
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <button onClick={() => fileRef.current?.click()}>选择文件…</button>
-            <button onClick={() => loadExample(CLIENT_EXAMPLE)}>载入客户端示例</button>
-            <button onClick={() => loadExample(SERVER_EXAMPLE)}>载入服务端示例</button>
+            <button className="primary" onClick={() => fileRef.current?.click()}>选择文件（可多选）…</button>
+            <button onClick={() => doImport(JSON.stringify(CLIENT_EXAMPLE, null, 2), 'client-example')}>
+              载入客户端示例
+            </button>
+            <button onClick={() => doImport(JSON.stringify(SERVER_EXAMPLE, null, 2), 'server-example')}>
+              载入服务端示例
+            </button>
             <input
               ref={fileRef}
               type="file"
               accept=".json,application/json"
+              multiple
               style={{ display: 'none' }}
-              onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])}
+              onChange={(e) => e.target.files && onFiles(e.target.files)}
             />
           </div>
+
+          {loaded.length > 0 && (
+            <div className="issues" style={{ marginBottom: 12 }}>
+              {loaded.map((d, i) => (
+                <div key={i} className="issue ok">
+                  ✓ {d.name}：{d.nodes} 节点 / {d.edges} 路由
+                  {d.warnings.length > 0 && `（${d.warnings.length} 条提醒）`}
+                </div>
+              ))}
+            </div>
+          )}
+
           <textarea
-            placeholder='粘贴完整 Xray config.json（含 inbounds / outbounds / routing）…'
+            placeholder='也可以直接粘贴完整 Xray config.json，点下方按钮加入工作区…'
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
           {error && <div className="issue error" style={{ marginTop: 10 }}>✕ {error}</div>}
-          {warnings.length > 0 && (
+          {lastWarnings.length > 0 && (
             <div style={{ marginTop: 10 }} className="issues">
-              {warnings.map((w, i) => <div key={i} className="issue warn">⚠ {w}</div>)}
-              <div className="issue ok">已导入画布（带告警），可继续编辑</div>
+              {lastWarnings.map((w, i) => <div key={i} className="issue warn">⚠ {w}</div>)}
             </div>
           )}
         </div>
         <footer>
-          <button className="primary" onClick={() => doImport(text)}>解析并导入</button>
+          <button className="primary" onClick={() => text.trim() && doImport(text, `pasted-${Date.now().toString(36)}`)}>
+            解析并加入工作区
+          </button>
           <span style={{ color: 'var(--text-faint)', fontSize: 11.5 }}>
-            入站/出站会还原为节点，routing.rules 还原为连线，无法图形化的规则进入右侧「全局路由规则」
+            每份文件成为一个独立文档，顶部文档条可切换/筛选；反向代理标签会在全部视图中自动跨文档解析
           </span>
         </footer>
       </div>

@@ -268,11 +268,14 @@ function NodeInspector({ node }: { node: XNode }) {
 }
 
 function EdgeInspector({ edge }: { edge: RuleEdge }) {
-  const { updateEdgeData, nodes } = useStore(
-    useShallow((s) => ({ updateEdgeData: s.updateEdgeData, nodes: s.nodes })),
+  const { updateEdgeData, allNodes } = useStore(
+    useShallow((s) => ({
+      updateEdgeData: s.updateEdgeData,
+      allNodes: s.documents.flatMap((d) => d.nodes),
+    })),
   );
-  const src = nodes.find((n) => n.id === edge.source)?.data.tag ?? edge.source;
-  const dst = nodes.find((n) => n.id === edge.target)?.data.tag ?? edge.target;
+  const src = allNodes.find((n) => n.id === edge.source)?.data.tag ?? edge.source;
+  const dst = allNodes.find((n) => n.id === edge.target)?.data.tag ?? edge.target;
   const data = edge.data ?? {};
 
   return (
@@ -317,12 +320,38 @@ function EdgeInspector({ edge }: { edge: RuleEdge }) {
   );
 }
 
-function GlobalsInspector({ globals }: { globals: Globals }) {
-  const setGlobals = useStore((s) => s.setGlobals);
+function GlobalsInspector() {
+  const { documents, activeDocId, setActiveDoc, setGlobals } = useStore(
+    useShallow((s) => ({
+      documents: s.documents,
+      activeDocId: s.activeDocId,
+      setActiveDoc: s.setActiveDoc,
+      setGlobals: s.setGlobals,
+    })),
+  );
+  const doc = documents.find((d) => d.id === activeDocId) ?? documents[0];
+  if (!doc) {
+    return (
+      <div className="empty-inspect">
+        工作区还没有配置文件。<br />点击左上角「导入配置」，或从左侧拖入节点开始构建。
+      </div>
+    );
+  }
+  const globals = doc.globals;
   return (
     <>
       <h2>全局设置</h2>
-      <div className="sub">未选中任何节点时显示，对应 log / dns / routing 顶层块</div>
+      <div className="sub">对应 {doc.name} 的 log / dns / reverse / routing 顶层块</div>
+      {documents.length > 1 && (
+        <div className="field">
+          <label>正在编辑的配置文件</label>
+          <select value={doc.id} onChange={(e) => setActiveDoc(e.target.value)}>
+            {documents.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}（{d.role}）</option>
+            ))}
+          </select>
+        </div>
+      )}
       <h4>日志 log</h4>
       <div className="row2">
         <div className="field">
@@ -376,7 +405,6 @@ function GlobalsInspector({ globals }: { globals: Globals }) {
 }
 
 export default function Inspector({ selectedNode, selectedEdge }: { selectedNode?: XNode; selectedEdge?: RuleEdge }) {
-  const globals = useStore((s) => s.globals);
   return (
     <aside className="inspector">
       {selectedNode ? (
@@ -384,7 +412,7 @@ export default function Inspector({ selectedNode, selectedEdge }: { selectedNode
       ) : selectedEdge ? (
         <EdgeInspector edge={selectedEdge} />
       ) : (
-        <GlobalsInspector globals={globals} />
+        <GlobalsInspector />
       )}
     </aside>
   );

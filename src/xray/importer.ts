@@ -1,4 +1,4 @@
-import type { Globals, RuleEdge, RuleCondition, StreamState, XNode, XNodeData } from '../types';
+import type { DocRole, Globals, RuleEdge, RuleCondition, StreamState, XNode, XNodeData } from '../types';
 import { defaultStream, uuid } from './protocolDefs';
 
 export interface ImportResult {
@@ -220,4 +220,25 @@ export function importConfig(raw: unknown): ImportResult {
   };
 
   return { nodes, edges, globals, warnings };
+}
+
+/** 启发式判断配置角色：client（本地代理入站+代理出站）/ server（对外入站）/ mixed */
+export function detectRole(raw: unknown): DocRole {
+  if (typeof raw !== 'object' || raw === null) return 'mixed';
+  const cfg = raw as Record<string, unknown>;
+  const inbounds = (cfg.inbounds as { protocol?: string }[] | undefined) ?? [];
+  const outbounds = (cfg.outbounds as { protocol?: string }[] | undefined) ?? [];
+  const inProtos = inbounds.map((i) => i.protocol ?? '');
+  const outProtos = outbounds.map((o) => o.protocol ?? '');
+  const proxyProtos = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+
+  const hasLocalProxyIn = inProtos.some((p) => p === 'socks' || p === 'http');
+  const hasProxyOut = outProtos.some((p) => proxyProtos.includes(p));
+  const hasServerIn = inProtos.some((p) => proxyProtos.includes(p));
+  const hasReverse = Boolean(cfg.reverse);
+
+  if (hasLocalProxyIn && (hasProxyOut || hasReverse)) return 'client';
+  if (hasServerIn || hasReverse) return 'server';
+  if (hasProxyOut) return 'client';
+  return 'mixed';
 }
