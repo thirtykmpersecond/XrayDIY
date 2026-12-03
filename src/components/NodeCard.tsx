@@ -1,0 +1,49 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { XNode } from '../types';
+import { defOf } from '../xray/protocolDefs';
+
+export default function NodeCard({ data, selected }: NodeProps<XNode>) {
+  const def = defOf(data.protocol, data.kind);
+  const color = def?.color ?? '#888';
+  const label = def?.label ?? data.protocol;
+
+  return (
+    <div className={`xnode ${selected ? 'selected' : ''}`}>
+      <div className="head" style={{ background: `${color}22`, borderLeft: `3px solid ${color}` }}>
+        <span className="kind-tag">{data.kind === 'inbound' ? '入站' : '出站'}</span>
+        <span>{label}</span>
+      </div>
+      <div className="body">
+        <div className="tag-line">{data.tag}</div>
+        {data.kind === 'inbound' && (
+          <div className="meta">
+            {data.listen ?? '0.0.0.0'}:{data.port ?? '—'}
+          </div>
+        )}
+        {data.kind === 'outbound' && data.protocol === 'vless' && (
+          <div className="meta">{extractRemote(data.settings)}</div>
+        )}
+        {data.stream && (
+          <div className="stream-badge">
+            {data.stream.network} · {data.stream.security === 'none' ? '无加密' : data.stream.security}
+          </div>
+        )}
+      </div>
+
+      {data.kind === 'inbound' && (
+        <Handle type="source" position={Position.Right} id="out" />
+      )}
+      {data.kind === 'outbound' && (
+        <Handle type="target" position={Position.Left} id="in" />
+      )}
+    </div>
+  );
+}
+
+function extractRemote(settings: Record<string, unknown>): string {
+  try {
+    const vnext = settings.vnext as { address?: string; port?: number }[] | undefined;
+    if (Array.isArray(vnext) && vnext[0]) return `${vnext[0].address}:${vnext[0].port ?? ''}`;
+  } catch { /* ignore */ }
+  return '';
+}
