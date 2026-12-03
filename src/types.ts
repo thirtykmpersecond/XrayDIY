@@ -67,6 +67,12 @@ export interface XNodeData extends Record<string, unknown> {
   port?: number;
   settings: Record<string, unknown>;
   stream?: StreamState;
+  /**
+   * 外部引用节点：标签被路由规则引用，但真实出站定义在其他配置文件中
+   * （典型场景：Xray 反向代理的 reverse.tag）。参与连线展示，但不会被序列化进 outbounds。
+   */
+  external?: boolean;
+  externalNote?: string;
 }
 
 export type XNode = Node<XNodeData, 'xnode'>;
@@ -91,6 +97,8 @@ export interface Globals {
   routingDomainStrategy: '' | 'AsIs' | 'UseIP' | 'UseIPv4' | 'UseIPv6';
   /** 完整 dns 配置块（高级，JSON 文本） */
   dnsJson: string;
+  /** 顶层 reverse 反向代理配置块（JSON 文本，留空则不输出） */
+  reverseJson: string;
   /** 无法用连线表达的全局路由规则（无 inboundTag 的规则），JSON 文本 */
   globalRulesJson: string;
 }

@@ -15,6 +15,7 @@ export const DEFAULT_GLOBALS: Globals = {
   dnsLog: false,
   routingDomainStrategy: '',
   dnsJson: '',
+  reverseJson: '',
   globalRulesJson: '',
 };
 
@@ -108,8 +109,40 @@ export function importConfig(raw: unknown): ImportResult {
     return node;
   };
 
-  for (const ib of (cfg.inbounds as Record<string, unknown>[] | undefined) ?? []) nodes.push(makeNode(ib, 'inbound'));
-  for (const ob of (cfg.outbounds as Record<string, unknown>[] | undefined) ?? []) nodes.push(makeNode(ob, 'outbound'));
+  const rawInbounds = (cfg.inbounds as Record<string, unknown>[] | undefined) ?? [];
+  const rawOutbounds = (cfg.outbounds as Record<string, unknown>[] | undefined) ?? [];
+  for (const ib of rawInbounds) nodes.push(makeNode(ib, 'inbound'));
+  for (const ob of rawOutbounds) nodes.push(makeNode(ob, 'outbound'));
+
+  // 收集反向代理标签：入站 clients[].reverse.tag，以及顶层 reverse 块中的 bridge/portal tag
+  const reverseTags = new Set<string>();
+  for (const ib of rawInbounds) {
+    const clients = (ib.settings as { clients?: { reverse?: { tag?: string } }[] } | undefined)?.clients ?? [];
+    for (const c of clients) if (c.reverse?.tag) reverseTags.add(c.reverse.tag);
+  }
+  const reverseBlock = cfg.reverse as
+    | { bridges?: { tag?: string }[]; portals?: { tag?: string }[] }
+    | undefined;
+  for (const b of reverseBlock?.bridges ?? []) if (b.tag) reverseTags.add(b.tag);
+  for (const p of reverseBlock?.portals ?? []) if (p.tag) reverseTags.add(p.tag);
+
+  // 为「被规则引用但本文件未定义」的出站标签创建外部引用节点（典型：reverse 反向代理）
+  const ensureExternalNode = (tag: string, note: string): string => {
+    const existing = tagToNodeId.get(tag);
+    if (existing) return existing;
+    const data: XNodeData = {
+      kind: 'outbound',
+      protocol: 'reverse',
+      tag,
+      settings: {},
+      external: true,
+      externalNote: note,
+    };
+    const node: XNode = { id: uuid(), type: 'xnode', position: place('outbound'), data };
+    nodes.push(node);
+    tagToNodeId.set(tag, node.id);
+    return node.id;
+  };
 
   // 路由规则 → 连线
   const edges: RuleEdge[] = [];
@@ -129,27 +162,46 @@ export function importConfig(raw: unknown): ImportResult {
     for (const [k, v] of Object.entries(rule)) if (!MODELED_RULE_KEYS.has(k)) extra[k] = v;
     if (Object.keys(extra).length) cond.rawJson = JSON.stringify(extra, null, 2);
 
-    let allMatched = inTags.length > 0 && Boolean(outTag);
-    if (inTags.length && outTag) {
-      inTags.forEach((inTag, j) => {
-        const source = tagToNodeId.get(inTag);
-        const target = tagToNodeId.get(outTag);
-        if (!source || !target) {
-          allMatched = false;
-          warnings.push(
-            `规则 #${idx + 1}: tag 未命中 (inbound="${inTag}" outbound="${outTag ?? ''}")，已原样保留到全局规则`,
-          );
-          return;
-        }
-        edges.push({
-          id: `e-${idx}-${j}-${uuid().slice(0, 6)}`,
-          source,
-          target,
-          type: 'rule',
-          data: { ...cond },
-        });
-      });
+    if (!(inTags.length && outTag)) {
+      globalRules.push(rule);
+      return;
     }
+
+    // 出站标签在本文件没有对应 outbound：若是反向代理标签则静默建外部引用节点，否则告警并建占位节点
+    if (!tagToNodeId.has(outTag)) {
+      const isReverse = reverseTags.has(outTag);
+      ensureExternalNode(
+        outTag,
+        isReverse
+          ? '反向代理引用：真实出站定义在隧道另一端的配置文件中，不会写入本配置的 outbounds'
+          : '本配置未定义该出站，仅作引用占位，不会写入 outbounds',
+      );
+      if (!isReverse) {
+        warnings.push(
+          `规则 #${idx + 1}: 出站标签 "${outTag}" 在本配置中没有对应 outbound，已创建外部引用占位节点`,
+        );
+      }
+    }
+
+    let allMatched = true;
+    inTags.forEach((inTag, j) => {
+      const source = tagToNodeId.get(inTag);
+      const target = tagToNodeId.get(outTag);
+      if (!source || !target) {
+        allMatched = false;
+        warnings.push(
+          `规则 #${idx + 1}: tag 未命中 (inbound="${inTag}" outbound="${outTag}")，已原样保留到全局规则`,
+        );
+        return;
+      }
+      edges.push({
+        id: `e-${idx}-${j}-${uuid().slice(0, 6)}`,
+        source,
+        target,
+        type: 'rule',
+        data: { ...cond },
+      });
+    });
     if (!allMatched) globalRules.push(rule);
   });
 
@@ -163,6 +215,7 @@ export function importConfig(raw: unknown): ImportResult {
     dnsLog: Boolean(log.dnsLog),
     routingDomainStrategy: (routing.domainStrategy as Globals['routingDomainStrategy']) ?? '',
     dnsJson: cfg.dns ? JSON.stringify(cfg.dns, null, 2) : '',
+    reverseJson: cfg.reverse ? JSON.stringify(cfg.reverse, null, 2) : '',
     globalRulesJson: globalRules.length ? JSON.stringify(globalRules, null, 2) : '',
   };
 

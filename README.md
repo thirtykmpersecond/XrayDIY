@@ -23,7 +23,8 @@
 - **可视化路由**：入站 → 出站 的每条连线就是一条 `routing.rules` 规则，
   可在连线上编辑 domain / ip / port / network / 嗅探协议 / 原始 JSON 扩展
 - **传输层编辑**：tcp / ws / grpc × none / tls / reality（服务端、客户端字段分别适配）
-- **双向转换**：导入现有 `config.json` 自动还原为节点图（含 VLESS-Reality、dokodemo 场景）
+- **双向转换**：导入现有 `config.json` 自动还原为节点图（含 VLESS-Reality、dokodemo、反向代理 reverse 场景；
+  跨配置文件的 reverse 标签以虚线「外部引用节点」呈现，不污染 outbounds）
 - **撤销 / 重做**：工具栏按钮或 `Ctrl+Z` / `Ctrl+Shift+Z`（`Ctrl+Y`），删除节点、连线、属性修改均可回退；节点默认编号在删除后自动复用最小可用序号
 - **校验**：tag 重复、端口冲突、JSON 合法性、连线方向、孤立节点等检查
 - **导出**：复制 / 下载 JSON，空字段自动剔除，并给出 `xray -test` 校验命令

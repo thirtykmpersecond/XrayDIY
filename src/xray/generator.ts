@@ -142,7 +142,10 @@ function buildOutbound(node: XNode, issues: ValidationIssue[]): Record<string, u
 export function buildConfig(nodes: XNode[], edges: RuleEdge[], globals: Globals): Record<string, unknown> {
   const issues: ValidationIssue[] = [];
   const inbounds = nodes.filter((n) => n.data.kind === 'inbound').map((n) => buildInbound(n, issues));
-  const outbounds = nodes.filter((n) => n.data.kind === 'outbound').map((n) => buildOutbound(n, issues));
+  // 外部引用节点（反向代理标签等）只参与连线展示，不写入 outbounds
+  const outbounds = nodes
+    .filter((n) => n.data.kind === 'outbound' && !n.data.external)
+    .map((n) => buildOutbound(n, issues));
 
   const tagOf = (id: string) => nodes.find((n) => n.id === id)?.data.tag;
 
@@ -183,6 +186,9 @@ export function buildConfig(nodes: XNode[], edges: RuleEdge[], globals: Globals)
   const dns = tryParseJson(globals.dnsJson, 'DNS 配置', issues);
   if (dns) config.dns = dns;
 
+  const reverse = tryParseJson(globals.reverseJson, 'reverse 反向代理配置', issues);
+  if (reverse) config.reverse = reverse;
+
   if (rules.length) {
     config.routing = clean({
       domainStrategy: globals.routingDomainStrategy || undefined,
@@ -197,7 +203,9 @@ export function validate(nodes: XNode[], edges: RuleEdge[], globals: Globals): V
   const issues: ValidationIssue[] = [];
 
   if (!nodes.some((n) => n.data.kind === 'inbound')) issues.push({ level: 'warn', message: '没有任何入站节点' });
-  if (!nodes.some((n) => n.data.kind === 'outbound')) issues.push({ level: 'error', message: '没有任何出站节点（Xray 至少需要一个 outbound）' });
+  if (!nodes.some((n) => n.data.kind === 'outbound' && !n.data.external)) {
+    issues.push({ level: 'error', message: '没有任何真实出站节点（外部引用节点不会写入 outbounds，Xray 至少需要一个 outbound）' });
+  }
 
   const tags = new Map<string, number>();
   const ports = new Map<number, string>();
@@ -252,7 +260,12 @@ export function validate(nodes: XNode[], edges: RuleEdge[], globals: Globals): V
   const connected = new Set(edges.flatMap((e) => [e.source, e.target]));
   for (const n of nodes) {
     if (!connected.has(n.id)) {
-      issues.push({ level: 'warn', message: `节点 ${n.data.tag} 没有任何连线（不会产生路由规则，出站节点仍可作为默认出口）` });
+      issues.push({
+        level: 'warn',
+        message: n.data.external
+          ? `外部引用节点 ${n.data.tag} 没有任何连线，不会出现在生成的配置中`
+          : `节点 ${n.data.tag} 没有任何连线（不会产生路由规则，出站节点仍可作为默认出口）`,
+      });
     }
   }
 
@@ -267,6 +280,11 @@ export function validate(nodes: XNode[], edges: RuleEdge[], globals: Globals): V
       if (!Array.isArray(v)) issues.push({ level: 'error', message: '全局路由规则必须是规则数组 [ {...}, {...} ]' });
     } catch (e) {
       issues.push({ level: 'error', message: `全局路由规则 JSON 非法: ${(e as Error).message}` });
+    }
+  }
+  if (globals.reverseJson?.trim()) {
+    try { JSON.parse(globals.reverseJson); } catch (e) {
+      issues.push({ level: 'error', message: `reverse 反向代理配置 JSON 非法: ${(e as Error).message}` });
     }
   }
   return issues;

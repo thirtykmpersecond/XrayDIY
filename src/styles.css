@@ -168,6 +168,8 @@ button.ghost { background: transparent; }
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 .xnode.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.35); }
+.xnode.external { border-style: dashed; border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.06); }
+.xnode.external .tag-line { color: #fcd34d; }
 .xnode .head {
   display: flex;
   align-items: center;

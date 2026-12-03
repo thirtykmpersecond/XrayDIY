@@ -231,6 +231,13 @@ function NodeInspector({ node }: { node: XNode }) {
         <input type="text" value={d.tag} onChange={(e) => updateNode(node.id, { tag: e.target.value })} />
       </div>
 
+      {d.external && (
+        <div className="issue warn" style={{ marginBottom: 8 }}>
+          外部引用节点：{d.externalNote ?? '真实出站定义在其他配置文件中'}。
+          它只用于展示连线关系，不会被写入本配置的 outbounds；修改 tag 需同步修改另一端配置。
+        </div>
+      )}
+
       {d.kind === 'inbound' && (
         <div className="row2">
           <div className="field">
@@ -244,12 +251,16 @@ function NodeInspector({ node }: { node: XNode }) {
         </div>
       )}
 
-      <h4>协议设置 settings</h4>
-      {def?.fields.map((f) => (
-        <Field key={f.key} def={f} value={d.settings[f.key]} onChange={(v) => setSetting(f.key, v)} />
-      ))}
+      {!d.external && (
+        <>
+          <h4>协议设置 settings</h4>
+          {def?.fields.map((f) => (
+            <Field key={f.key} def={f} value={d.settings[f.key]} onChange={(v) => setSetting(f.key, v)} />
+          ))}
 
-      {d.stream && <StreamEditor node={node} />}
+          {d.stream && <StreamEditor node={node} />}
+        </>
+      )}
 
       <button className="danger del-btn" onClick={() => removeNode(node.id)}>删除节点</button>
     </>
@@ -352,6 +363,13 @@ function GlobalsInspector({ globals }: { globals: Globals }) {
         <label>dns 完整配置块（JSON，留空则不输出）</label>
         <textarea value={globals.dnsJson} placeholder='{"servers":["1.1.1.1","localhost"]}' onChange={(e) => setGlobals({ dnsJson: e.target.value })} />
         <JsonHint value={globals.dnsJson} />
+      </div>
+
+      <h4>反向代理 reverse（高级）</h4>
+      <div className="field">
+        <label>顶层 reverse 配置块（JSON，留空则不输出；用于 bridges/portals 隧道）</label>
+        <textarea value={globals.reverseJson} placeholder='{"bridges":[{"tag":"bridge"}],"portals":[]}' onChange={(e) => setGlobals({ reverseJson: e.target.value })} />
+        <JsonHint value={globals.reverseJson} />
       </div>
     </>
   );
