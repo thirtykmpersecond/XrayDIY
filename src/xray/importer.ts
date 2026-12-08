@@ -80,12 +80,48 @@ function reverseStream(ss: Record<string, unknown> | undefined, kind: 'inbound' 
 
 const MODELED_RULE_KEYS = new Set(['type', 'inboundTag', 'outboundTag', 'domain', 'ip', 'port', 'network', 'protocol']);
 
+/** 解析支持 //、/* *\/ 注释与尾随逗号的 JSON / JSONC 文本 */
+export function parseJsonc(text: string): unknown {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') {
+      inStr = true;
+      out += ch;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i + 1 < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
+      i++;
+    } else {
+      out += ch;
+    }
+  }
+  return JSON.parse(out.replace(/,\s*([}\]])/g, '$1'));
+}
+
+function isUnconditionalEdge(e: RuleEdge): boolean {
+  const d = e.data;
+  if (!d || d.inferredKind === 'reverse-binding' || d.inferredKind === 'default-outbound') return false;
+  return !(d.domainText || d.ipText || d.port || d.network || d.sniffProtocol || d.rawJson);
+}
+
 export function importConfig(raw: unknown): ImportResult {
   if (typeof raw !== 'object' || raw === null) throw new Error('配置根节点必须是 JSON 对象');
   const cfg = raw as Record<string, unknown>;
   const warnings: string[] = [];
   const nodes: XNode[] = [];
-  const tagToNodeId = new Map<string, string>();
+  const inTagToNodeId = new Map<string, string>();
+  const outTagToNodeId = new Map<string, string>();
 
   let inY = 0;
   let outY = 0;
@@ -105,7 +141,7 @@ export function importConfig(raw: unknown): ImportResult {
       stream: reverseStream(item.streamSettings as Record<string, unknown> | undefined, kind),
     };
     const node: XNode = { id: uuid(), type: 'xnode', position: place(kind), data };
-    tagToNodeId.set(tag, node.id);
+    (kind === 'inbound' ? inTagToNodeId : outTagToNodeId).set(tag, node.id);
     return node;
   };
 
@@ -114,7 +150,8 @@ export function importConfig(raw: unknown): ImportResult {
   for (const ib of rawInbounds) nodes.push(makeNode(ib, 'inbound'));
   for (const ob of rawOutbounds) nodes.push(makeNode(ob, 'outbound'));
 
-  // 收集反向代理标签：入站 clients[].reverse.tag，以及顶层 reverse 块中的 bridge/portal tag
+  // 收集反向代理标签与 API 标签
+  const apiTag = (cfg.api as { tag?: string } | undefined)?.tag;
   const reverseTags = new Set<string>();
   for (const ib of rawInbounds) {
     const clients = (ib.settings as { clients?: { reverse?: { tag?: string } }[] } | undefined)?.clients ?? [];
@@ -126,31 +163,104 @@ export function importConfig(raw: unknown): ImportResult {
   for (const b of reverseBlock?.bridges ?? []) if (b.tag) reverseTags.add(b.tag);
   for (const p of reverseBlock?.portals ?? []) if (p.tag) reverseTags.add(p.tag);
 
-  // 为「被规则引用但本文件未定义」的出站标签创建外部引用节点（典型：reverse 反向代理）
-  const ensureExternalNode = (tag: string, note: string): string => {
-    const existing = tagToNodeId.get(tag);
+  // 为「被规则或反向代理引用但本文件未定义」的标签创建外部引用占位节点
+  const ensureExternalNode = (
+    tag: string,
+    kind: 'inbound' | 'outbound',
+    protocol: string,
+    note: string,
+  ): string => {
+    const map = kind === 'inbound' ? inTagToNodeId : outTagToNodeId;
+    const existing = map.get(tag);
     if (existing) return existing;
     const data: XNodeData = {
-      kind: 'outbound',
-      protocol: 'reverse',
+      kind,
+      protocol,
       tag,
       settings: {},
       external: true,
       externalNote: note,
     };
-    const node: XNode = { id: uuid(), type: 'xnode', position: place('outbound'), data };
+    const node: XNode = { id: uuid(), type: 'xnode', position: place(kind), data };
     nodes.push(node);
-    tagToNodeId.set(tag, node.id);
+    map.set(tag, node.id);
     return node.id;
   };
 
-  // 路由规则 → 连线
   const edges: RuleEdge[] = [];
+  const pureReverseInbounds = new Set<string>();
+
+  // 入站 clients[].reverse.tag → 外部反向代理出站连线（仅展示）
+  rawInbounds.forEach((ib, idx) => {
+    const ibNode = nodes[idx];
+    const clients = (ib.settings as { clients?: { reverse?: { tag?: string } }[] } | undefined)?.clients ?? [];
+    const revClients = clients.filter((c) => Boolean(c.reverse?.tag));
+    if (clients.length > 0 && revClients.length === clients.length) {
+      pureReverseInbounds.add(ibNode.id);
+    }
+    for (const c of revClients) {
+      const rTag = c.reverse!.tag!;
+      const target = ensureExternalNode(
+        rTag,
+        'outbound',
+        'reverse',
+        '反向代理引用：真实出站定义在隧道另一端的配置文件中，不会写入本配置的 outbounds',
+      );
+      edges.push({
+        id: `e-rev-${idx}-${rTag}-${uuid().slice(0, 6)}`,
+        source: ibNode.id,
+        target,
+        type: 'rule',
+        label: '反向代理',
+        style: { strokeDasharray: '5 5' },
+        data: { inferredKind: 'reverse-binding' },
+      });
+    }
+  });
+
+  // 路由规则 → 连线
   const globalRules: Record<string, unknown>[] = [];
-  const rules = (cfg.routing as { rules?: Record<string, unknown>[] } | undefined)?.rules ?? [];
+  const routingObj = cfg.routing as {
+    rules?: Record<string, unknown>[];
+    balancers?: { tag?: string; selector?: string[] }[];
+  } | undefined;
+  const rules = routingObj?.rules ?? [];
+  const balancers = routingObj?.balancers ?? [];
+  const realOutTags = nodes.filter((n) => n.data.kind === 'outbound' && !n.data.external).map((n) => n.data.tag);
+
+  const resolveTargetTags = (rule: Record<string, unknown>): string[] => {
+    if (typeof rule.outboundTag === 'string' && rule.outboundTag) return [rule.outboundTag];
+    if (typeof rule.balancerTag === 'string' && rule.balancerTag) {
+      const bal = balancers.find((b) => b.tag === rule.balancerTag);
+      const selectors = bal?.selector ?? [];
+      return realOutTags.filter((t) => selectors.some((prefix) => t.startsWith(prefix)));
+    }
+    return [];
+  };
+
+  const ensureOutboundTarget = (outTag: string, idx: number): string => {
+    if (outTagToNodeId.has(outTag)) return outTagToNodeId.get(outTag)!;
+    const isSpecial = reverseTags.has(outTag) || outTag === apiTag;
+    const id = ensureExternalNode(
+      outTag,
+      'outbound',
+      outTag === apiTag ? 'api' : 'reverse',
+      outTag === apiTag
+        ? 'Xray API 内置出站（不会写入 outbounds）'
+        : reverseTags.has(outTag)
+          ? '反向代理引用：真实出站定义在隧道另一端的配置文件中，不会写入本配置的 outbounds'
+          : '本配置未定义该出站，仅作引用占位，不会写入 outbounds',
+    );
+    if (!isSpecial) {
+      warnings.push(`规则 #${idx + 1}: 出站标签 "${outTag}" 在本配置中没有对应 outbound，已创建外部引用占位节点`);
+    }
+    return id;
+  };
+
   rules.forEach((rule, idx) => {
-    const inTags = (rule.inboundTag as string[] | undefined) ?? [];
-    const outTag = rule.outboundTag as string | undefined;
+    const rawIn = rule.inboundTag;
+    const inTags = Array.isArray(rawIn) ? (rawIn as string[]) : typeof rawIn === 'string' && rawIn ? [rawIn] : [];
+    const targetTags = resolveTargetTags(rule);
     const cond: RuleCondition = {
       domainText: Array.isArray(rule.domain) ? (rule.domain as string[]).join('\n') : undefined,
       ipText: Array.isArray(rule.ip) ? (rule.ip as string[]).join('\n') : undefined,
@@ -162,48 +272,83 @@ export function importConfig(raw: unknown): ImportResult {
     for (const [k, v] of Object.entries(rule)) if (!MODELED_RULE_KEYS.has(k)) extra[k] = v;
     if (Object.keys(extra).length) cond.rawJson = JSON.stringify(extra, null, 2);
 
-    if (!(inTags.length && outTag)) {
+    if (!targetTags.length) {
       globalRules.push(rule);
       return;
     }
 
-    // 出站标签在本文件没有对应 outbound：若是反向代理标签则静默建外部引用节点，否则告警并建占位节点
-    if (!tagToNodeId.has(outTag)) {
-      const isReverse = reverseTags.has(outTag);
-      ensureExternalNode(
-        outTag,
-        isReverse
-          ? '反向代理引用：真实出站定义在隧道另一端的配置文件中，不会写入本配置的 outbounds'
-          : '本配置未定义该出站，仅作引用占位，不会写入 outbounds',
+    // 无 inboundTag 的全局规则：保留到 globalRules，同时在画布上连接到所有常规入站
+    if (!inTags.length) {
+      globalRules.push(rule);
+      const routableInbounds = nodes.filter(
+        (n) => n.data.kind === 'inbound' && !pureReverseInbounds.has(n.id) && n.data.tag !== apiTag,
       );
-      if (!isReverse) {
-        warnings.push(
-          `规则 #${idx + 1}: 出站标签 "${outTag}" 在本配置中没有对应 outbound，已创建外部引用占位节点`,
-        );
-      }
+      targetTags.forEach((outTag, k) => {
+        const target = ensureOutboundTarget(outTag, idx);
+        routableInbounds.forEach((ibNode, j) => {
+          edges.push({
+            id: `e-global-${idx}-${j}-${k}-${uuid().slice(0, 6)}`,
+            source: ibNode.id,
+            target,
+            type: 'rule',
+            style: { strokeDasharray: '4 4' },
+            data: { ...cond, inferredKind: 'global-rule' },
+          });
+        });
+      });
+      return;
     }
 
     let allMatched = true;
     inTags.forEach((inTag, j) => {
-      const source = tagToNodeId.get(inTag);
-      const target = tagToNodeId.get(outTag);
-      if (!source || !target) {
-        allMatched = false;
-        warnings.push(
-          `规则 #${idx + 1}: tag 未命中 (inbound="${inTag}" outbound="${outTag}")，已原样保留到全局规则`,
+      if (!inTagToNodeId.has(inTag) && (reverseTags.has(inTag) || inTag === apiTag)) {
+        ensureExternalNode(
+          inTag,
+          'inbound',
+          inTag === apiTag ? 'api' : 'reverse',
+          inTag === apiTag ? 'Xray API 虚拟入站' : '反向代理虚拟入站',
         );
-        return;
       }
-      edges.push({
-        id: `e-${idx}-${j}-${uuid().slice(0, 6)}`,
-        source,
-        target,
-        type: 'rule',
-        data: { ...cond },
+      const source = inTagToNodeId.get(inTag);
+      targetTags.forEach((outTag, k) => {
+        const target = ensureOutboundTarget(outTag, idx);
+        if (!source || !target) {
+          allMatched = false;
+          warnings.push(`规则 #${idx + 1}: tag 未命中 (inbound="${inTag}" outbound="${outTag}")，已原样保留到全局规则`);
+          return;
+        }
+        edges.push({
+          id: `e-${idx}-${j}-${k}-${uuid().slice(0, 6)}`,
+          source,
+          target,
+          type: 'rule',
+          data: { ...cond },
+        });
       });
     });
     if (!allMatched) globalRules.push(rule);
   });
+
+  // 为没有无条件兜底规则的常规入站补齐到 outbounds[0] 的默认出站连线
+  const defaultOutbound = nodes.find((n) => n.data.kind === 'outbound' && !n.data.external);
+  if (defaultOutbound) {
+    for (const ibNode of nodes) {
+      if (ibNode.data.kind !== 'inbound' || ibNode.data.external) continue;
+      if (pureReverseInbounds.has(ibNode.id) || ibNode.data.tag === apiTag) continue;
+      const hasCatchAll = edges.some((e) => e.source === ibNode.id && isUnconditionalEdge(e));
+      if (!hasCatchAll) {
+        edges.push({
+          id: `e-default-${ibNode.id.slice(0, 6)}-${uuid().slice(0, 6)}`,
+          source: ibNode.id,
+          target: defaultOutbound.id,
+          type: 'rule',
+          label: '默认出站',
+          style: { strokeDasharray: '5 5' },
+          data: { inferredKind: 'default-outbound' },
+        });
+      }
+    }
+  }
 
   const log = (cfg.log as Record<string, unknown> | undefined) ?? {};
   const routing = (cfg.routing as Record<string, unknown> | undefined) ?? {};

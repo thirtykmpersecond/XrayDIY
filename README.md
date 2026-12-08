@@ -25,8 +25,9 @@
 - **传输层编辑**：tcp / ws / grpc × none / tls / reality（服务端、客户端字段分别适配）
 - **多文档工作区**：同时加载 server / client 多份配置，全部视图中跨文件解析反向代理标签，拓扑完整可见
 - **配对生成**：服务端入站 ⇄ 客户端出站双向生成；Reality 公钥由私钥在浏览器本地推导（与 `xray x25519` 一致）
-- **双向转换**：导入现有 `config.json` 自动还原为节点图（含 VLESS-Reality、dokodemo、反向代理 reverse 场景；
-  跨配置文件的 reverse 标签以虚线「外部引用节点」呈现，不污染 outbounds）
+- **双向转换**：导入现有 `config.json` / `.jsonc`（支持注释与尾随逗号）自动还原为节点图（含 VLESS-Reality、dokodemo、反向代理 reverse 场景；
+  自动补齐默认兜底出站 `outbounds[0]`、无 `inboundTag` 全局规则、`clients[].reverse.tag` 绑定、`balancerTag` 与 `api` 虚拟节点连线，
+  跨配置文件的 reverse 标签以虚线「外部引用节点」呈现，推断连线仅作展示、不污染导出的 `outbounds` 与 `routing.rules`）
 - **撤销 / 重做**：工具栏按钮或 `Ctrl+Z` / `Ctrl+Shift+Z`（`Ctrl+Y`），删除节点、连线、属性修改均可回退；节点默认编号在删除后自动复用最小可用序号
 - **校验**：tag 重复、端口冲突、JSON 合法性、连线方向、孤立节点等检查
 - **导出**：复制 / 下载 JSON，空字段自动剔除，并给出 `xray -test` 校验命令

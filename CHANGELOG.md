@@ -2,6 +2,20 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本。
 
+## [0.4.1] - 2026-12-08
+
+### 新增
+- 导入支持 JSONC（`//`、`/* */` 注释与尾随逗号），可直接导入 `XTLS/Xray-examples` 中的 `.jsonc` 示例文件
+- 补齐导入时的拓扑自动连线：
+  - 入站 `clients[].reverse.tag` 自动连向对应反向代理外部出站节点（虚线「反向代理」绑定边）
+  - 无显式兜底规则的常规入站自动连向默认第一个出站 `outbounds[0]`（虚线「默认出站」边）
+  - 省略 `inboundTag` 的全局规则在画布上连接到所有常规入站（同时保留原规则于全局路由规则中）
+  - 支持 `balancerTag` 负载均衡规则匹配，以及 `reverse.bridges`/`portals`、`api` 作为 `inboundTag` 时的按需外部入站占位
+
+### 修复
+- 分离入站与出站 tag 索引映射，避免同名 tag（如 `api`）互相覆盖
+- 自动推断的展示连线（`inferredKind`）在导出 JSON 时自动跳过，避免污染 `routing.rules`
+
 ## [0.4.0] - 2026-12-03
 
 ### 新增

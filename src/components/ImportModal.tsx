@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { detectRole, importConfig } from '../xray/importer';
+import { detectRole, importConfig, parseJsonc } from '../xray/importer';
 import { CLIENT_EXAMPLE, SERVER_EXAMPLE } from '../examples';
 
 interface LoadedDoc {
@@ -21,7 +21,7 @@ export default function ImportModal({ onClose, onToast }: { onClose: () => void;
   const doImport = (rawText: string, name: string) => {
     setError('');
     try {
-      const parsed = JSON.parse(rawText);
+      const parsed = parseJsonc(rawText);
       const result = importConfig(parsed);
       const role = detectRole(parsed);
       addDocument({ name, role, nodes: result.nodes, edges: result.edges, globals: result.globals });

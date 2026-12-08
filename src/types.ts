@@ -99,6 +99,8 @@ export interface RuleCondition extends Record<string, unknown> {
   network?: '' | 'tcp' | 'udp' | 'tcp,udp';
   sniffProtocol?: string;
   rawJson?: string;
+  /** 自动推断的展示连线（不写入 routing.rules） */
+  inferredKind?: 'default-outbound' | 'global-rule' | 'reverse-binding';
 }
 
 export type RuleEdge = Edge<RuleCondition, 'rule'> & { docId?: string };

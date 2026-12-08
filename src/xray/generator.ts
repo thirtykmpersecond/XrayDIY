@@ -151,6 +151,7 @@ export function buildConfig(nodes: XNode[], edges: RuleEdge[], globals: Globals)
 
   const rules: Record<string, unknown>[] = [];
   for (const e of edges) {
+    if (e.data?.inferredKind) continue;
     const inTag = tagOf(e.source);
     const outTag = tagOf(e.target);
     if (!inTag || !outTag) continue;

@@ -284,6 +284,13 @@ function EdgeInspector({ edge }: { edge: RuleEdge }) {
       <div className="sub">
         <strong>{src}</strong> → <strong>{dst}</strong>
       </div>
+      {data.inferredKind && (
+        <div className="issue warn" style={{ marginBottom: 10 }}>
+          {data.inferredKind === 'default-outbound' && '自动推断：默认兜底出站（Xray 隐式发往第一个 outbound，导出时不写入 routing.rules）'}
+          {data.inferredKind === 'global-rule' && '自动推断：来自无 inboundTag 的全局规则（原规则已保留在全局路由规则中，导出时不重复生成）'}
+          {data.inferredKind === 'reverse-binding' && '自动推断：反向代理绑定（来自入站 clients[].reverse.tag，导出时不写入 routing.rules）'}
+        </div>
+      )}
       <div className="field">
         <label>domain 域名匹配（换行分隔，支持 geosite:、domain:、full:、keyword:）</label>
         <textarea value={data.domainText ?? ''} placeholder={'geosite:google\ndomain:example.com'} onChange={(e) => updateEdgeData(edge.id, { domainText: e.target.value })} />
