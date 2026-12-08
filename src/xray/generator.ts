@@ -141,8 +141,10 @@ function buildOutbound(node: XNode, issues: ValidationIssue[]): Record<string, u
 
 export function buildConfig(nodes: XNode[], edges: RuleEdge[], globals: Globals): Record<string, unknown> {
   const issues: ValidationIssue[] = [];
-  const inbounds = nodes.filter((n) => n.data.kind === 'inbound').map((n) => buildInbound(n, issues));
-  // 外部引用节点（反向代理标签等）只参与连线展示，不写入 outbounds
+  // 外部引用节点（反向代理标签、API 虚拟节点等）只参与连线展示，不写入 inbounds / outbounds
+  const inbounds = nodes
+    .filter((n) => n.data.kind === 'inbound' && !n.data.external)
+    .map((n) => buildInbound(n, issues));
   const outbounds = nodes
     .filter((n) => n.data.kind === 'outbound' && !n.data.external)
     .map((n) => buildOutbound(n, issues));
@@ -215,7 +217,7 @@ export function validate(nodes: XNode[], edges: RuleEdge[], globals: Globals): V
     if (!d.tag?.trim()) issues.push({ level: 'error', message: '存在未命名 (tag 为空) 的节点' });
     tags.set(d.tag, (tags.get(d.tag) ?? 0) + 1);
 
-    if (d.kind === 'inbound') {
+    if (d.kind === 'inbound' && !d.external) {
       if (!d.port || d.port < 1 || d.port > 65535) {
         issues.push({ level: 'error', message: `入站 ${d.tag} 端口非法 (1-65535)` });
       } else {

@@ -157,6 +157,10 @@ export function importConfig(raw: unknown): ImportResult {
     const clients = (ib.settings as { clients?: { reverse?: { tag?: string } }[] } | undefined)?.clients ?? [];
     for (const c of clients) if (c.reverse?.tag) reverseTags.add(c.reverse.tag);
   }
+  for (const ob of rawOutbounds) {
+    const revTag = (ob.settings as { reverse?: { tag?: string } } | undefined)?.reverse?.tag;
+    if (revTag) reverseTags.add(revTag);
+  }
   const reverseBlock = cfg.reverse as
     | { bridges?: { tag?: string }[]; portals?: { tag?: string }[] }
     | undefined;
@@ -216,6 +220,28 @@ export function importConfig(raw: unknown): ImportResult {
         data: { inferredKind: 'reverse-binding' },
       });
     }
+  });
+
+  // 出站 settings.reverse.tag → 外部反向代理入站连线（客户端反向代理写法，仅展示）
+  rawOutbounds.forEach((ob, idx) => {
+    const obNode = nodes[rawInbounds.length + idx];
+    const rTag = (ob.settings as { reverse?: { tag?: string } } | undefined)?.reverse?.tag;
+    if (!rTag) return;
+    const source = ensureExternalNode(
+      rTag,
+      'inbound',
+      'reverse',
+      '反向代理虚拟入站（由出站 settings.reverse.tag 注册，不会写入本配置的 inbounds）',
+    );
+    edges.push({
+      id: `e-rev-out-${idx}-${rTag}-${uuid().slice(0, 6)}`,
+      source,
+      target: obNode.id,
+      type: 'rule',
+      label: '反向代理',
+      style: { strokeDasharray: '5 5' },
+      data: { inferredKind: 'reverse-binding' },
+    });
   });
 
   // 路由规则 → 连线
