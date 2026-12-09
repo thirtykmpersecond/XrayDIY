@@ -268,12 +268,13 @@ function NodeInspector({ node }: { node: XNode }) {
 }
 
 function EdgeInspector({ edge }: { edge: RuleEdge }) {
-  const { updateEdgeData, allNodes } = useStore(
+  const { updateEdgeData, documents } = useStore(
     useShallow((s) => ({
       updateEdgeData: s.updateEdgeData,
-      allNodes: s.documents.flatMap((d) => d.nodes),
+      documents: s.documents,
     })),
   );
+  const allNodes = documents.flatMap((d) => d.nodes);
   const src = allNodes.find((n) => n.id === edge.source)?.data.tag ?? edge.source;
   const dst = allNodes.find((n) => n.id === edge.target)?.data.tag ?? edge.target;
   const data = edge.data ?? {};

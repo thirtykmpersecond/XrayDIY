@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { buildClientFromServer, buildServerFromClient } from '../xray/pairgen';
 import type { XDocument, XNode } from '../types';
@@ -8,10 +9,12 @@ type Direction = 's2c' | 'c2s';
 const PROXY_PROTOS = ['vless', 'vmess', 'trojan', 'shadowsocks'];
 
 export default function PairGenModal({ onClose, onToast }: { onClose: () => void; onToast: (m: string) => void }) {
-  const { documents, addDocument } = useStore((s) => ({
-    documents: s.documents,
-    addDocument: s.addDocument,
-  }));
+  const { documents, addDocument } = useStore(
+    useShallow((s) => ({
+      documents: s.documents,
+      addDocument: s.addDocument,
+    })),
+  );
   const [direction, setDirection] = useState<Direction>('s2c');
   const [docId, setDocId] = useState('');
   const [nodeId, setNodeId] = useState('');
